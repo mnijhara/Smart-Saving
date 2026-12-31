@@ -1,19 +1,13 @@
-import { defineConfig, loadEnv } from 'vite'
+import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
 // https://vitejs.dev/config/
-export default defineConfig(({ mode }) => {
-  // Load env file based on `mode` in the current working directory.
-  // Set the third parameter to '' to load all env regardless of the `VITE_` prefix.
-  const env = loadEnv(mode, (process as any).cwd(), '');
-  return {
-    plugins: [react()],
-    base: './', // Ensures assets are linked correctly relative to index.html
-    define: {
-      // Polyfill process.env for the app logic during build time
-      'process.env.API_KEY': JSON.stringify(env.GEMINI_API_KEY || env.API_KEY),
-      'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY || env.API_KEY),
-      'process.env.NODE_ENV': JSON.stringify(mode),
-    }
-  }
+// SECURITY: never inline GEMINI_API_KEY / API_KEY (or any secret) via
+// `define` or a VITE_* variable — Vite statically replaces those values in
+// the client bundle, so anyone could extract the key. The Gemini key lives
+// only in the server environment; the browser calls POST /api/advisor
+// (see server_src.cjs and services/geminiService.ts).
+export default defineConfig({
+  plugins: [react()],
+  base: './', // Ensures assets are linked correctly relative to index.html
 })

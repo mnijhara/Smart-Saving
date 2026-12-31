@@ -1,16 +1,19 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { CreditCard, PRESET_CARDS } from '../types';
+import { MAX_CARD_NAME_LENGTH, MAX_CARDS } from '../lib/sanitize';
 import { Plus, Trash2, CreditCard as CardIcon, Wallet } from 'lucide-react';
 
 interface CardWalletProps {
   cards: CreditCard[];
-  onAddCard: (name: string) => void;
+  /** Returns false when the card was not added (duplicate / wallet full). */
+  onAddCard: (name: string) => boolean;
   onRemoveCard: (id: string) => void;
 }
 
 const CardWallet: React.FC<CardWalletProps> = ({ cards, onAddCard, onRemoveCard }) => {
   const [newCardName, setNewCardName] = useState('');
   const [showPresets, setShowPresets] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -23,18 +26,38 @@ const CardWallet: React.FC<CardWalletProps> = ({ cards, onAddCard, onRemoveCard 
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  // A rejected add (duplicate, wallet full) must say so and keep the
+  // typed name; silently clearing the input looked like a successful
+  // save for a card that never entered the wallet.
+  const explainRejection = (name: string) => {
+    setFeedback(
+      cards.some(c => c.name.toLowerCase() === name.trim().toLowerCase())
+        ? 'That card is already in your wallet.'
+        : cards.length >= MAX_CARDS
+          ? `Your wallet is full (${MAX_CARDS} cards). Remove one to add another.`
+          : 'That card could not be added.'
+    );
+  };
+
   const handleAdd = () => {
-    if (newCardName.trim()) {
-      onAddCard(newCardName.trim());
+    if (!newCardName.trim()) return;
+    if (onAddCard(newCardName.trim())) {
       setNewCardName('');
       setShowPresets(false);
+      setFeedback(null);
+    } else {
+      explainRejection(newCardName);
     }
   };
 
   const handleSelectPreset = (name: string) => {
-    onAddCard(name);
-    setShowPresets(false);
-    setNewCardName('');
+    if (onAddCard(name)) {
+      setShowPresets(false);
+      setNewCardName('');
+      setFeedback(null);
+    } else {
+      explainRejection(name);
+    }
   };
 
   const getCardStyle = (name: string) => {
@@ -76,13 +99,13 @@ const CardWallet: React.FC<CardWalletProps> = ({ cards, onAddCard, onRemoveCard 
             >
               <div className="flex justify-between items-start z-10 relative">
                 <div className="flex flex-col">
-                  <span className="text-[9px] text-white/60 uppercase tracking-widest font-black">Verified Card</span>
+                  <span className="text-[9px] text-white/60 uppercase tracking-widest font-black">Saved Card</span>
                   <span className="text-base font-bold text-white mt-1 leading-tight">{card.name}</span>
                 </div>
                 <button
                   onClick={() => onRemoveCard(card.id)}
+                  aria-label={`Remove ${card.name} from wallet`}
                   className="text-white/60 hover:text-white p-1 rounded-md hover:bg-white/10 transition-colors"
-                  aria-label="Remove card"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -100,16 +123,24 @@ const CardWallet: React.FC<CardWalletProps> = ({ cards, onAddCard, onRemoveCard 
             <input
               type="text"
               value={newCardName}
-              onChange={(e) => setNewCardName(e.target.value)}
+              onChange={(e) => { setNewCardName(e.target.value); setFeedback(null); }}
               placeholder="e.g. HDFC Infinia"
+              aria-label="Card name to add to your wallet"
+              maxLength={MAX_CARD_NAME_LENGTH}
               className="w-full bg-gray-100 dark:bg-gray-900 border border-gray-300 dark:border-gray-600 rounded-lg py-2.5 px-4 text-base text-gray-900 dark:text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all"
-              onKeyDown={(e) => e.key === 'Enter' && handleAdd()}
+              onKeyDown={(e) => {
+                // Enter during IME composition confirms composed text.
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) handleAdd();
+              }}
               onFocus={() => setShowPresets(true)}
             />
             {showPresets && newCardName.length === 0 && (
               <div className="absolute top-full left-0 right-0 mt-2 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-2xl z-50 max-h-48 overflow-y-auto overflow-x-hidden p-1 backdrop-blur-xl">
                 <div className="px-3 py-2 text-[10px] text-gray-500 font-black uppercase tracking-[0.2em]">Popular Options</div>
-                {PRESET_CARDS.filter(p => !cards.some(c => c.name === p)).map(preset => (
+                {/* Case-insensitive, matching the add-time duplicate check:
+                    a preset already in the wallet under different casing
+                    must not be offered as if it could be added again. */}
+                {PRESET_CARDS.filter(p => !cards.some(c => c.name.toLowerCase() === p.toLowerCase())).map(preset => (
                   <button
                     key={preset}
                     onClick={() => handleSelectPreset(preset)}
@@ -124,11 +155,17 @@ const CardWallet: React.FC<CardWalletProps> = ({ cards, onAddCard, onRemoveCard 
           <button
             onClick={handleAdd}
             disabled={!newCardName.trim()}
+            aria-label="Add card to wallet"
             className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-30 disabled:grayscale text-white px-4 rounded-lg font-bold transition-all flex items-center justify-center shrink-0"
           >
             <Plus className="w-5 h-5" />
           </button>
         </div>
+        {feedback && (
+          <p role="status" aria-live="polite" className="text-xs font-medium text-amber-600 dark:text-amber-400 mt-2">
+            {feedback}
+          </p>
+        )}
       </div>
     </div>
   );

@@ -3,9 +3,26 @@ import { createClient } from '@supabase/supabase-js';
 import { CreditCard, ChatMessage } from '../types';
 
 /**
- * SETUP COMPLETED:
- * Using the provided anon key and project reference.
+ * Cloud sync is DISABLED until it is backed by real authentication.
+ *
+ * The old flow identified a user by email address alone, with no sign-in.
+ * For that to work, the Supabase `user_profiles` table must allow the
+ * public anon role to read/upsert/delete rows by email — which means
+ * anyone who knows (or guesses) an email could read, overwrite or delete
+ * that person's wallet and chat history. The anon key below is publishable
+ * by design; row-level security tied to an authenticated user
+ * (`auth.uid()`) is what must protect the data.
+ *
+ * To re-enable safely (see docs/SECURITY-SETUP.md):
+ *   1. Add Supabase Auth sign-in (e.g. email OTP) and a `user_id` column.
+ *   2. Enable RLS with per-operation policies `to authenticated`
+ *      using `(select auth.uid()) = user_id`.
+ *   3. Only then set CLOUD_SYNC_ENABLED to true and key rows by user_id.
+ *
+ * deleteUserData intentionally stays callable while sync is off so that
+ * "Reset App" can still remove cloud data synced before this change.
  */
+export const CLOUD_SYNC_ENABLED = false;
 const SUPABASE_URL: string = 'https://rwjigznwlfuohoegakpk.supabase.co';
 const SUPABASE_KEY: string = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJ3amlnem53bGZ1b2hvZWdha3BrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Njg2MzUxNTIsImV4cCI6MjA4NDIxMTE1Mn0.UNPrybuuku8AJw8Grp5_G2pP043fce46BUXIBraYAnA';
 
@@ -22,7 +39,7 @@ export interface UserData {
 }
 
 export const syncUserData = async (email: string, cards: CreditCard[], messages: ChatMessage[]): Promise<boolean> => {
-  if (!supabase) return false;
+  if (!CLOUD_SYNC_ENABLED || !supabase) return false;
 
   try {
     const { error } = await supabase
@@ -43,7 +60,7 @@ export const syncUserData = async (email: string, cards: CreditCard[], messages:
 };
 
 export const fetchUserData = async (email: string): Promise<UserData | null> => {
-  if (!supabase) return null;
+  if (!CLOUD_SYNC_ENABLED || !supabase) return null;
 
   try {
     const { data, error } = await supabase
