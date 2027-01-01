@@ -2,7 +2,34 @@ import React from 'react';
 import { ChatMessage as ChatMessageType } from '../types';
 import { Bot, User, ExternalLink, ShieldCheck } from 'lucide-react';
 import Recommendation from './Recommendation';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { Components } from 'react-markdown';
+
+/**
+ * Message text is model output (influenced by search-grounded web
+ * content), so it is untrusted markup:
+ *
+ * - Images must never auto-load. A markdown image pointing at an
+ *   arbitrary host would make the browser request that URL the moment
+ *   the answer renders — no click needed — leaking the visit (and
+ *   whatever the model was coaxed into putting in the URL). Render the
+ *   alt text only.
+ * - Links open in a new tab with noopener/noreferrer so a suggested
+ *   offer page cannot navigate away from (or script-control) the chat,
+ *   and only http(s) hrefs become links at all. react-markdown's
+ *   default urlTransform already empties javascript:/data: URLs; those
+ *   render as plain text instead of dead links.
+ */
+const markdownComponents: Components = {
+  img: ({ alt }) => (alt ? <span>{alt}</span> : null),
+  a: ({ href, children }) => {
+    if (!href || !/^https?:\/\//i.test(href)) return <span>{children}</span>;
+    return (
+      <a href={href} target="_blank" rel="noopener noreferrer">
+        {children}
+      </a>
+    );
+  },
+};
 
 interface ChatMessageProps {
   message: ChatMessageType;
@@ -21,7 +48,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({ message }) => {
         <div className="overflow-x-auto">
           <div className="prose prose-sm md:prose-base dark:prose-invert max-w-none text-gray-800 dark:text-gray-200 leading-relaxed break-words
             prose-p:my-1 md:prose-p:my-2 prose-ul:my-1 md:prose-ul:my-2 prose-li:my-0.5 md:prose-li:my-1 prose-strong:text-indigo-600 dark:prose-strong:text-indigo-300">
-            <ReactMarkdown>{message.text}</ReactMarkdown>
+            <ReactMarkdown components={markdownComponents}>{message.text}</ReactMarkdown>
           </div>
         </div>
 
