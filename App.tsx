@@ -1,10 +1,21 @@
-import { useState, useEffect, useRef } from 'react';
-import { CreditCard, ChatMessage as ChatMessageType } from './types';
+import { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import { CLOUD_SYNC_ENABLED, CreditCard, ChatMessage as ChatMessageType } from './types';
 import CardWallet from './components/CardWallet';
-import ChatMessage from './components/ChatMessage';
+import ErrorBoundary from './components/ErrorBoundary';
 import QuickActions from './components/QuickActions';
 import { AdvisorError, sendMessageToAdvisor } from './services/geminiService';
-import { fetchUserData, syncUserData, deleteUserData, CLOUD_SYNC_ENABLED } from './services/dbService';
+
+// ChatMessage pulls in the markdown renderer + recommendation card —
+// the heaviest part of the bundle — and a first-time visitor has no
+// messages to render. Load it as its own chunk on first use (preloaded
+// when the user focuses the input or sends, so it is ready by the time
+// the advisor replies) instead of taxing every initial page load.
+// services/dbService (Supabase client) is likewise dynamically imported
+// only when a sync/delete actually runs; with sync off, normal use
+// never downloads it at all.
+const loadChatMessage = () => import('./components/ChatMessage');
+const ChatMessage = lazy(loadChatMessage);
+const preloadChatMessage = () => { void loadChatMessage().catch(() => { /* ErrorBoundary covers a failed render-time load */ }); };
 import {
   MAX_CARD_NAME_LENGTH,
   MAX_CARDS,
@@ -105,6 +116,16 @@ export default function App() {
   const invalidateInFlightSend = () => {
     epochRef.current += 1;
     sendAbortRef.current?.abort();
+  };
+
+  // Fire-and-forget cloud sync. While sync is disabled (or no email is
+  // set) this returns before importing dbService, so the Supabase
+  // client is never downloaded in normal use.
+  const syncInBackground = (nextCards: CreditCard[], nextMessages: ChatMessageType[]) => {
+    if (!CLOUD_SYNC_ENABLED || !email) return;
+    void import('./services/dbService')
+      .then(m => m.syncUserData(email, nextCards, nextMessages))
+      .catch(() => { /* sync is best-effort; local state is already saved */ });
   };
 
   // Sync theme to DOM
@@ -237,11 +258,19 @@ export default function App() {
       alert("Cloud sync is turned off for now: it previously identified you by email alone, without a sign-in, which wasn't safe for your wallet data. Your cards and chats stay on this device.");
       return;
     }
+    // Loaded on demand: the Supabase client is not in the initial bundle.
+    let db: typeof import('./services/dbService');
+    try {
+      db = await import('./services/dbService');
+    } catch {
+      setSyncError(true);
+      return;
+    }
     if (!email) {
       const newEmail = prompt("Enter your email to sync data across devices:");
       if (newEmail && newEmail.includes('@')) {
         setSyncing(true);
-        const data = await fetchUserData(newEmail);
+        const data = await db.fetchUserData(newEmail);
         let pushLocal = true;
         if (data) {
           if (confirm("Found existing data in the cloud. Overwrite local data?")) {
@@ -254,12 +283,12 @@ export default function App() {
           }
         }
         setEmail(newEmail);
-        if (pushLocal) await syncUserData(newEmail, cardsRef.current, messagesRef.current);
+        if (pushLocal) await db.syncUserData(newEmail, cardsRef.current, messagesRef.current);
         setSyncing(false);
       }
     } else {
       setSyncing(true);
-      const success = await syncUserData(email, cardsRef.current, messagesRef.current);
+      const success = await db.syncUserData(email, cardsRef.current, messagesRef.current);
       setSyncError(!success);
       setSyncing(false);
       if (success) {
@@ -286,7 +315,12 @@ export default function App() {
       : "This will permanently delete ALL cards and messages from this device. Continue?";
     if (!confirm(scope)) return;
     if (email) {
-      const deleted = await deleteUserData(email);
+      // dbService loads on demand; a failed chunk load (offline, stale
+      // tab after a redeploy) counts as "couldn't delete", same as a
+      // failed delete, so the user still gets the local-only choice.
+      const deleted = await import('./services/dbService')
+        .then(m => m.deleteUserData(email))
+        .catch(() => false);
       if (!deleted && !confirm("We couldn't delete the cloud copy (you may be offline). Reset this device anyway? The cloud copy may still exist.")) {
         return;
       }
@@ -326,14 +360,14 @@ export default function App() {
     const newCard: CreditCard = { id: generateId(), name };
     const next = [...current, newCard];
     commitCards(next);
-    if (email) syncUserData(email, next, messagesRef.current);
+    syncInBackground(next, messagesRef.current);
     return true;
   };
 
   const handleRemoveCard = (id: string) => {
     const updatedCards = cardsRef.current.filter(c => c.id !== id);
     commitCards(updatedCards);
-    if (email) syncUserData(email, updatedCards, messagesRef.current);
+    syncInBackground(updatedCards, messagesRef.current);
   };
 
   const handleSendMessage = async (overrideText?: string, opts?: { appendUserMessage?: boolean; questionId?: string }) => {
@@ -352,6 +386,7 @@ export default function App() {
 
     if (navigator.vibrate) navigator.vibrate(10);
     setShowMobileWallet(false);
+    preloadChatMessage(); // ready to render the question + reply
 
     const userMsg: ChatMessageType = {
       id: generateId(),
@@ -400,7 +435,7 @@ export default function App() {
 
       const nextMessages = [...messagesRef.current, botMsg];
       commitMessages(nextMessages);
-      if (email) syncUserData(email, nextCards, nextMessages);
+      syncInBackground(nextCards, nextMessages);
     } catch (err) {
       // Clear/Reset during the wait already dropped this question; a
       // genuine failure offers an exact retry instead of persisting a
@@ -560,9 +595,19 @@ export default function App() {
               </div>
             ) : (
               <div className="max-w-4xl mx-auto w-full">
-                {messages.map((msg) => (
-                  <ChatMessage key={msg.id} message={msg} />
-                ))}
+                <ErrorBoundary>
+                  <Suspense fallback={
+                    <div role="status" aria-label="Loading messages" className="flex items-center gap-2 p-4 bg-white dark:bg-gray-800/40 rounded-2xl w-fit border border-gray-100 dark:border-transparent animate-pulse ml-2">
+                      <div className="w-2 h-2 bg-indigo-600 rounded-full animate-bounce" />
+                      <div className="w-2 h-2 bg-indigo-600 rounded-full animate-bounce [animation-delay:-0.15s]" />
+                      <div className="w-2 h-2 bg-indigo-600 rounded-full animate-bounce [animation-delay:-0.3s]" />
+                    </div>
+                  }>
+                    {messages.map((msg) => (
+                      <ChatMessage key={msg.id} message={msg} />
+                    ))}
+                  </Suspense>
+                </ErrorBoundary>
                 {loading && (
                   <div className="flex items-center gap-2 p-4 bg-white dark:bg-gray-800/40 rounded-2xl w-fit border border-gray-100 dark:border-transparent animate-pulse ml-2">
                     <div className="w-2 h-2 bg-indigo-600 rounded-full animate-bounce" />
@@ -602,6 +647,7 @@ export default function App() {
                 <div className="flex-1 bg-gray-100 dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 flex items-center focus-within:ring-2 ring-indigo-500/50 focus-within:border-transparent transition-all">
                   <textarea
                     value={input}
+                    onFocus={preloadChatMessage}
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={(e) => {
                       // Enter during IME composition confirms the composed

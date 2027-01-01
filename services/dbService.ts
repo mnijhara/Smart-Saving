@@ -1,6 +1,11 @@
 
 import { createClient } from '@supabase/supabase-js';
-import { CreditCard, ChatMessage } from '../types';
+import { CLOUD_SYNC_ENABLED, CreditCard, ChatMessage } from '../types';
+
+// Re-exported for existing callers/docs; the flag itself is defined in
+// types.ts so reading it does not pull the Supabase client into the
+// initial bundle. This module is dynamically imported on demand.
+export { CLOUD_SYNC_ENABLED };
 
 /**
  * Cloud sync is DISABLED until it is backed by real authentication.
@@ -22,7 +27,6 @@ import { CreditCard, ChatMessage } from '../types';
  * deleteUserData intentionally stays callable while sync is off so that
  * "Reset App" can still remove cloud data synced before this change.
  */
-export const CLOUD_SYNC_ENABLED = false;
 const SUPABASE_URL: string = 'https://rwjigznwlfuohoegakpk.supabase.co';
 const SUPABASE_KEY: string = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJ3amlnem53bGZ1b2hvZWdha3BrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Njg2MzUxNTIsImV4cCI6MjA4NDIxMTE1Mn0.UNPrybuuku8AJw8Grp5_G2pP043fce46BUXIBraYAnA';
 

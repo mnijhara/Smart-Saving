@@ -41,6 +41,16 @@ export interface ChatMessage {
   timestamp: string;
 }
 
+/**
+ * Cloud sync stays OFF until it is backed by authenticated sign-in +
+ * Supabase RLS (see services/dbService.ts and docs/SECURITY-SETUP.md).
+ * The flag lives here, not in dbService, so the app shell can read it
+ * without statically importing the Supabase client into the initial
+ * bundle — dbService is loaded on demand only when actually needed
+ * (e.g. Reset App deleting a previously synced cloud copy).
+ */
+export const CLOUD_SYNC_ENABLED = false;
+
 export const PRESET_CARDS = [
   "HDFC Infinia Metal Edition",
   "HDFC Regalia Gold",

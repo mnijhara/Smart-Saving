@@ -31,7 +31,8 @@ or delete that wallet/chat. The anon key in the client is publishable by
 design; row-level security (RLS) is what must protect the data.
 
 Sync is now disabled in the client (`CLOUD_SYNC_ENABLED = false` in
-`services/dbService.ts`), but that does not close the database side.
+`types.ts`, re-exported by `services/dbService.ts`), but that does not
+close the database side.
 In the Supabase dashboard SQL editor, immediately deny anon access:
 
 ```sql
