@@ -1,20 +1,39 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { CreditCard, PRESET_CARDS } from '../types';
 import { MAX_CARD_NAME_LENGTH, MAX_CARDS } from '../lib/sanitize';
-import { Plus, Trash2, CreditCard as CardIcon, Wallet } from 'lucide-react';
+import { filterPresetCards } from '../lib/cardSearch';
+import { inputErrorAria } from '../lib/formError';
+import {
+  MAX_WALLET_BACKUP_CHARS,
+  parseWalletBackup,
+  serializeWalletBackup,
+  walletBackupFileName,
+} from '../lib/walletBackup';
+import { Plus, Trash2, CreditCard as CardIcon, Wallet, Download, Upload } from 'lucide-react';
 
 interface CardWalletProps {
   cards: CreditCard[];
   /** Returns false when the card was not added (duplicate / wallet full). */
   onAddCard: (name: string) => boolean;
   onRemoveCard: (id: string) => void;
+  /** Merges imported backup names into the wallet; reports added/skipped. */
+  onImportCards: (names: string[]) => { added: number; skipped: number };
 }
 
-const CardWallet: React.FC<CardWalletProps> = ({ cards, onAddCard, onRemoveCard }) => {
+const CardWallet: React.FC<CardWalletProps> = ({ cards, onAddCard, onRemoveCard, onImportCards }) => {
   const [newCardName, setNewCardName] = useState('');
   const [showPresets, setShowPresets] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  // True only when the feedback is an error in the card-name input
+  // itself (duplicate / wallet full), so the input can report
+  // aria-invalid + aria-describedby; backup results are status only.
+  const [feedbackIsInputError, setFeedbackIsInputError] = useState(false);
+  const showFeedback = (text: string | null, inputError = false) => {
+    setFeedback(text);
+    setFeedbackIsInputError(inputError);
+  };
   const containerRef = useRef<HTMLDivElement>(null);
+  const backupInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -30,12 +49,13 @@ const CardWallet: React.FC<CardWalletProps> = ({ cards, onAddCard, onRemoveCard 
   // typed name; silently clearing the input looked like a successful
   // save for a card that never entered the wallet.
   const explainRejection = (name: string) => {
-    setFeedback(
+    showFeedback(
       cards.some(c => c.name.toLowerCase() === name.trim().toLowerCase())
         ? 'That card is already in your wallet.'
         : cards.length >= MAX_CARDS
           ? `Your wallet is full (${MAX_CARDS} cards). Remove one to add another.`
-          : 'That card could not be added.'
+          : 'That card could not be added.',
+      true,
     );
   };
 
@@ -44,7 +64,7 @@ const CardWallet: React.FC<CardWalletProps> = ({ cards, onAddCard, onRemoveCard 
     if (onAddCard(newCardName.trim())) {
       setNewCardName('');
       setShowPresets(false);
-      setFeedback(null);
+      showFeedback(null);
     } else {
       explainRejection(newCardName);
     }
@@ -54,10 +74,62 @@ const CardWallet: React.FC<CardWalletProps> = ({ cards, onAddCard, onRemoveCard 
     if (onAddCard(name)) {
       setShowPresets(false);
       setNewCardName('');
-      setFeedback(null);
+      showFeedback(null);
     } else {
       explainRejection(name);
     }
+  };
+
+  // The wallet lives only on this device (cloud sync is off), so a
+  // backup file is the way to survive a phone switch or cleared site
+  // data. Export downloads card names only; import merges, never
+  // overwrites, and says exactly what was added or skipped.
+  const handleExportBackup = () => {
+    try {
+      const now = new Date();
+      const blob = new Blob([serializeWalletBackup(cards, now)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = walletBackupFileName(now);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showFeedback(`Backup downloaded (${cards.length} card${cards.length === 1 ? '' : 's'}). Keep it somewhere safe.`);
+    } catch {
+      showFeedback('That backup could not be downloaded in this browser.');
+    }
+  };
+
+  const handleImportBackup = async (file: File) => {
+    // Size first: an oversized file is refused before it is read.
+    if (file.size > MAX_WALLET_BACKUP_CHARS) {
+      showFeedback('That file is too large to be a wallet backup.');
+      return;
+    }
+    let text: string;
+    try {
+      text = await file.text();
+    } catch {
+      showFeedback('That file could not be read.');
+      return;
+    }
+    const parsed = parseWalletBackup(text);
+    if (!parsed.ok) {
+      showFeedback(
+        parsed.reason === 'empty'
+          ? 'That backup has no cards in it.'
+          : 'That file is not a smartsaving wallet backup.',
+      );
+      return;
+    }
+    const { added, skipped } = onImportCards(parsed.names);
+    showFeedback(
+      added > 0
+        ? `Imported ${added} card${added === 1 ? '' : 's'}${skipped > 0 ? `; ${skipped} skipped (already in your wallet or wallet full)` : ''}.`
+        : 'Nothing imported — those cards are already in your wallet, or it is full.',
+    );
   };
 
   const getCardStyle = (name: string) => {
@@ -73,6 +145,8 @@ const CardWallet: React.FC<CardWalletProps> = ({ cards, onAddCard, onRemoveCard 
     ];
     return hues[hash % hues.length];
   };
+
+  const suggestions = filterPresetCards(PRESET_CARDS, newCardName, cards.map(c => c.name));
 
   return (
     <div className="bg-white dark:bg-gray-800 rounded-xl p-6 shadow-sm dark:shadow-lg border border-gray-200 dark:border-gray-700 transition-colors duration-300" ref={containerRef}>
@@ -123,24 +197,28 @@ const CardWallet: React.FC<CardWalletProps> = ({ cards, onAddCard, onRemoveCard 
             <input
               type="text"
               value={newCardName}
-              onChange={(e) => { setNewCardName(e.target.value); setFeedback(null); }}
+              onChange={(e) => { setNewCardName(e.target.value); showFeedback(null); setShowPresets(true); }}
               placeholder="e.g. HDFC Infinia"
               aria-label="Card name to add to your wallet"
+              {...inputErrorAria(feedback !== null, feedbackIsInputError, 'wallet-feedback')}
               maxLength={MAX_CARD_NAME_LENGTH}
               className="w-full bg-gray-100 dark:bg-gray-900 border border-gray-300 dark:border-gray-600 rounded-lg py-2.5 px-4 text-base text-gray-900 dark:text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all"
               onKeyDown={(e) => {
                 // Enter during IME composition confirms composed text.
                 if (e.key === 'Enter' && !e.nativeEvent.isComposing) handleAdd();
+                // First Escape closes the preset list only; a second
+                // one (list already closed) reaches the mobile drawer.
+                if (e.key === 'Escape' && showPresets) { e.stopPropagation(); setShowPresets(false); }
               }}
               onFocus={() => setShowPresets(true)}
             />
-            {showPresets && newCardName.length === 0 && (
+            {showPresets && suggestions.length > 0 && (
               <div className="absolute top-full left-0 right-0 mt-2 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-2xl z-50 max-h-48 overflow-y-auto overflow-x-hidden p-1 backdrop-blur-xl">
-                <div className="px-3 py-2 text-[10px] text-gray-500 font-black uppercase tracking-[0.2em]">Popular Options</div>
-                {/* Case-insensitive, matching the add-time duplicate check:
-                    a preset already in the wallet under different casing
-                    must not be offered as if it could be added again. */}
-                {PRESET_CARDS.filter(p => !cards.some(c => c.name.toLowerCase() === p.toLowerCase())).map(preset => (
+                <div className="px-3 py-2 text-[10px] text-gray-500 font-black uppercase tracking-[0.2em]">{newCardName.trim() ? 'Matching Cards' : 'Popular Options'}</div>
+                {/* Filtered by the typed text (lib/cardSearch.ts); cards
+                    already in the wallet under any casing are excluded,
+                    matching the add-time duplicate check. */}
+                {suggestions.map(preset => (
                   <button
                     key={preset}
                     onClick={() => handleSelectPreset(preset)}
@@ -162,10 +240,49 @@ const CardWallet: React.FC<CardWalletProps> = ({ cards, onAddCard, onRemoveCard 
           </button>
         </div>
         {feedback && (
-          <p role="status" aria-live="polite" className="text-xs font-medium text-amber-600 dark:text-amber-400 mt-2">
+          <p id="wallet-feedback" role="status" aria-live="polite" className="text-xs font-medium text-amber-600 dark:text-amber-400 mt-2">
             {feedback}
           </p>
         )}
+      </div>
+
+      {/* Backup: export/import card names as a JSON file. */}
+      <div className="mt-5 pt-4 border-t border-gray-200 dark:border-gray-700">
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={handleExportBackup}
+            disabled={cards.length === 0}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs font-bold px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:border-indigo-400 hover:text-indigo-600 dark:hover:text-indigo-400 disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          >
+            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+            Export backup
+          </button>
+          <button
+            type="button"
+            onClick={() => backupInputRef.current?.click()}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs font-bold px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:border-indigo-400 hover:text-indigo-600 dark:hover:text-indigo-400 active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          >
+            <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+            Import backup
+          </button>
+          <input
+            ref={backupInputRef}
+            type="file"
+            accept=".json,application/json"
+            aria-label="Choose a wallet backup file to import"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              // Reset so choosing the same file again still fires.
+              e.target.value = '';
+              if (file) void handleImportBackup(file);
+            }}
+          />
+        </div>
+        <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-2 leading-relaxed">
+          Your wallet is stored only on this device. Export a backup (card names only) before switching phones; importing merges into this wallet.
+        </p>
       </div>
     </div>
   );

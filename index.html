@@ -3,6 +3,24 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      // Set the theme class before first paint: <html> starts dark, so
+      // without this a stored-light (or OS-light first-visit) user sees
+      // a dark flash until React loads and syncs. Mirrors the theme
+      // resolution in App.tsx exactly — stored choice wins, otherwise
+      // the OS preference; blocked storage falls through to the OS,
+      // and any failure keeps the dark default. Keep the key in sync
+      // with App.tsx ('smartwallet_theme').
+      (function () {
+        var stored = null;
+        try { stored = localStorage.getItem('smartwallet_theme'); } catch (e) { /* blocked storage */ }
+        try {
+          var dark = stored === 'dark' ||
+            (stored !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          document.documentElement.classList.toggle('dark', dark);
+        } catch (e) { /* keep the dark default */ }
+      })();
+    </script>
     <meta name="theme-color" content="#4f46e5" />
     <meta name="description" content="smartsaving.cards helps you pick which of your credit cards may save the most on a purchase in India, with AI-estimated offers and rewards. Verify offers before paying." />
     <link rel="canonical" href="https://smartsaving.cards/" />
@@ -33,6 +51,19 @@
     </script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <style>
+      /* Tell the browser which scheme is active so its own UI — canvas
+         behind the page, default scrollbars, form controls — matches
+         the theme instead of staying light in dark mode. Tied to the
+         .dark class the theme toggle sets on <html>, not to the OS
+         preference, which would fight a manual light/dark choice.
+         The inline script in <head> sets the class before first
+         paint, so the matching scheme applies from the start. */
+      :root {
+        color-scheme: light;
+      }
+      :root.dark {
+        color-scheme: dark;
+      }
       body {
         font-family: 'Inter', sans-serif;
       }
@@ -75,10 +106,54 @@
         -ms-overflow-style: none;
         scrollbar-width: none;
       }
+      /* Visible keyboard focus (WCAG 2.4.7): most buttons/links have no
+         explicit focus style and would otherwise rely on inconsistent
+         browser defaults. One outline rule covers them all; it shows
+         only for keyboard-style focus (:focus-visible), never shifts
+         layout, and survives forced-colors mode where box-shadow rings
+         are dropped. Components that already draw their own
+         focus-visible ring keep it: their Tailwind
+         focus-visible:outline-none class outranks this element rule.
+         Text fields are excluded — they already have focus rings (the
+         card input, and the composer's focus-within container). */
+      a:focus-visible, button:focus-visible {
+        outline: 2px solid #4f46e5;
+        outline-offset: 2px;
+      }
+      .dark a:focus-visible, .dark button:focus-visible {
+        outline-color: #a5b4fc;
+      }
+      /* Honour the OS reduced-motion setting for CSS motion (bounce /
+         pulse / slide / zoom / scale transitions). Durations shrink to
+         near-zero instead of `animation: none`, so elements still reach
+         their end state. The loading spinner is exempt: it is the only
+         visual "working" cue, and its status text remains either way. */
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
+          scroll-behavior: auto !important;
+        }
+        .animate-spin {
+          animation-duration: 1s !important;
+          animation-iteration-count: infinite !important;
+        }
+      }
     </style>
 </head>
   <body class="bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100 antialiased h-[100dvh] w-full overflow-hidden overscroll-none selection:bg-indigo-500/30 transition-colors duration-300">
     <div id="root" class="h-full w-full"></div>
+    <!-- No-JS fallback: without scripting the React app (and the Tailwind
+         CDN) never run, so this uses inline styles only. The legal pages
+         are static HTML and work without JavaScript. -->
+    <noscript>
+      <div style="max-width:32rem;margin:3rem auto;padding:1.5rem;font-family:Inter,system-ui,sans-serif;text-align:center;line-height:1.6">
+        <h1 style="font-size:1.5rem;margin:0 0 0.75rem">smartsaving.cards needs JavaScript</h1>
+        <p style="margin:0 0 1rem">This tool helps you pick which of your credit cards may save the most on a purchase in India. It runs entirely in your browser, so please enable JavaScript and reload this page to use it.</p>
+        <p style="margin:0"><a href="/privacy.html">Privacy Policy</a> &middot; <a href="/terms.html">Terms of Use</a></p>
+      </div>
+    </noscript>
     <script type="module" src="/index.tsx"></script>
   </body>
 </html>
