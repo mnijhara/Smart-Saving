@@ -1,4 +1,4 @@
-import {
+import type {
   ChatMessage,
   ComparisonRow,
   CreditCard,
@@ -94,6 +94,7 @@ export const sanitizeExtractedCards = (value: unknown): string[] => {
 export const sanitizeSources = (value: unknown): GroundingSource[] => {
   if (!Array.isArray(value)) return [];
   const sources: GroundingSource[] = [];
+  const seen = new Set<string>();
   for (const entry of value) {
     if (!isRecord(entry)) continue;
     const uri = cleanString(entry.uri, 2048);
@@ -106,9 +107,18 @@ export const sanitizeSources = (value: unknown): GroundingSource[] => {
     }
     // Only web links may become hrefs — never javascript:/data: from storage or model output.
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') continue;
+    // Reject embedded credentials: https://bank.example@evil.example/
+    // displays a trusted name while navigating to the host after the @.
+    if (parsed.username || parsed.password) continue;
+    // Dedupe on the normalised URL (default port, trailing slash and
+    // host casing collapse in the parser) so repeated grounding chunks
+    // do not fill the three visible source chips with copies of one link.
+    const normalised = parsed.toString();
+    if (seen.has(normalised)) continue;
+    seen.add(normalised);
     sources.push({
       title: cleanString(entry.title, 200) ?? parsed.hostname,
-      uri: parsed.toString(),
+      uri: normalised,
     });
     if (sources.length >= 10) break;
   }
